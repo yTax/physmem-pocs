@@ -5,3 +5,6 @@
 *.pdb
 *.ilk
 *.log
+mock_state.txt
+mock_out.txt
+mock_trace.txt

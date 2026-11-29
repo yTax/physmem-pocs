@@ -36,6 +36,14 @@ notes
     use the bulk read for targeted pages after getting the target CR3 elsewhere.
   - cleanup: sc stop SIVDRIVER && sc delete SIVDRIVER
 
+mock demo
+  mock_game.exe                  fake game state at a printed VA; prints health changes
+  mock_cheat.exe                 starts mock, loads SIV, handle table + Superfetch
+  status on the test box: handle-table EPROCESS and Superfetch physical page work;
+  the mock image name is confirmed inside the EPROCESS page; the DirectoryTableBase
+  at +0x28 points at an unreadable page on this build, so VA translation/mock write
+  is not finished. fix the CR3 offset/field for the target build and it should run.
+
 tested alternative (works, different limits)
   ArgusMonitor.sys
   sha256 df9b2892498c68805fdc0fabb369f8bcf011e784898cb32fdc5d85f6123f1126
