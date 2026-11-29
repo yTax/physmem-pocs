@@ -85,7 +85,7 @@ public:
         }
         return true;
     }
-    bool read14(uint64_t pa, void* out, uint32_t size) {
+    bool read14f(uint64_t pa, void* out, uint32_t size, uint16_t flags) {
         if (size < 0x100 || size > 0x400000 || (size & 15)) return false;
         uint32_t count = size / 16;
         size_t len = 0x30 + 0x18 * (size_t)count;
@@ -93,7 +93,7 @@ public:
         Rwhdr* hd = (Rwhdr*)in.data();
         hd->phys = pa;
         hd->size = size;
-        hd->flags = 0x8000;
+        hd->flags = flags;
         hd->count = (uint16_t)count;
         for (uint32_t i = 0; i < count; ++i) {
             Rwent* e = (Rwent*)(in.data() + 0x30 + 0x18 * i);
@@ -107,6 +107,10 @@ public:
         for (uint32_t i = 0; i < count; ++i)
             memcpy((uint8_t*)out + i * 16, ob.data() + 0x30 + 0x18 * i + 8, 16);
         return true;
+    }
+
+    bool read14(uint64_t pa, void* out, uint32_t size) {
+        return read14f(pa, out, size, 0x8000);
     }
 
     bool write32(uint64_t pa, uint32_t v) {
@@ -535,10 +539,19 @@ int main() {
         bool qok = d.read(cr3, &q, 8);
         printf("cr3 page read14=%d read10=%d first=%llx\n", zok, qok,
                (unsigned long long)q);
+        bool zok1 = d.read14f(cr3, z.data(), 0x1000, 0x8001);
+        std::vector<uint8_t> small(0x200);
+        bool zok2 = d.read(cr3, small.data(), 0x200);
+        printf("cr3 page flags14=8001:%d read10_200:%d\n", zok1, zok2);
         if (zok) {
             uint64_t e0 = 0;
             memcpy(&e0, z.data() + 0x1F0 * 8, 8);
             printf("pml4e[1f0]=%llx\n", (unsigned long long)e0);
+        }
+        if (zok1) {
+            uint64_t e0 = 0;
+            memcpy(&e0, z.data() + 0x1F0 * 8, 8);
+            printf("pml4e[1f0] cached=%llx\n", (unsigned long long)e0);
         }
     }
     printf("cr3=%llx\n", (unsigned long long)cr3);

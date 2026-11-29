@@ -41,9 +41,13 @@ mock demo
   mock_cheat.exe                 starts mock, loads SIV, handle table + Superfetch
   status on the test box (25H2 26200): the handle-table EPROCESS, Superfetch page,
   +0x28 CR3 and ImageFileName 0x338 are all correct. SIV's MmMapIoSpace fails on
-  the CR3 physical page itself (Argus single-shot reads the same page fine), so the
-  SIV-only translation stalls. fix: read the page tables with Argus/a reliable map
-  driver, or swap the R/W driver. no per-customer offset needed; 0x28 is stable.
+  the CR3 physical page itself even with 0x10/0x14 and both cache flags. no
+  per-customer offset needed; 0x28 is stable.
+  Argus reads that page via single-shot, but its map/write path is only 2-4GB and
+  1k+ single-shot page reads hit a driver limit, so it's not the single driver.
+  single-driver candidates with unrestricted high phys R/W: WDTKernel (needs Dell
+  INF/PnP install), AsUpIO/AsIo3, MsIo64, DirectIo64. the EPROCESS/CR3/Superfetch
+  code is driver-agnostic; swap the R/W layer.
 
 tested alternative (works, different limits)
   ArgusMonitor.sys
