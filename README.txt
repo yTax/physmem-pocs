@@ -39,10 +39,11 @@ notes
 mock demo
   mock_game.exe                  fake game state at a printed VA; prints health changes
   mock_cheat.exe                 starts mock, loads SIV, handle table + Superfetch
-  status on the test box: handle-table EPROCESS and Superfetch physical page work;
-  the mock image name is confirmed inside the EPROCESS page; the DirectoryTableBase
-  at +0x28 points at an unreadable page on this build, so VA translation/mock write
-  is not finished. fix the CR3 offset/field for the target build and it should run.
+  status on the test box (25H2 26200): the handle-table EPROCESS, Superfetch page,
+  +0x28 CR3 and ImageFileName 0x338 are all correct. SIV's MmMapIoSpace fails on
+  the CR3 physical page itself (Argus single-shot reads the same page fine), so the
+  SIV-only translation stalls. fix: read the page tables with Argus/a reliable map
+  driver, or swap the R/W driver. no per-customer offset needed; 0x28 is stable.
 
 tested alternative (works, different limits)
   ArgusMonitor.sys

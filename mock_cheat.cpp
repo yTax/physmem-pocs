@@ -85,6 +85,30 @@ public:
         }
         return true;
     }
+    bool read14(uint64_t pa, void* out, uint32_t size) {
+        if (size < 0x100 || size > 0x400000 || (size & 15)) return false;
+        uint32_t count = size / 16;
+        size_t len = 0x30 + 0x18 * (size_t)count;
+        std::vector<uint8_t> in(len), ob(len);
+        Rwhdr* hd = (Rwhdr*)in.data();
+        hd->phys = pa;
+        hd->size = size;
+        hd->flags = 0x8000;
+        hd->count = (uint16_t)count;
+        for (uint32_t i = 0; i < count; ++i) {
+            Rwent* e = (Rwent*)(in.data() + 0x30 + 0x18 * i);
+            e->off = i * 16;
+            e->mask = 4;
+        }
+        DWORD ret = 0;
+        if (!DeviceIoControl(h, IO_RW, in.data(), (DWORD)len,
+                             ob.data(), (DWORD)len, &ret, nullptr))
+            return false;
+        for (uint32_t i = 0; i < count; ++i)
+            memcpy((uint8_t*)out + i * 16, ob.data() + 0x30 + 0x18 * i + 8, 16);
+        return true;
+    }
+
     bool write32(uint64_t pa, uint32_t v) {
         uint8_t in[0x48] = {}, out[0x48] = {};
         Rwhdr* hd = (Rwhdr*)in;
@@ -321,6 +345,55 @@ static uint64_t translate(Siv& d, uint64_t cr3, uint64_t va) {
     return (e & 0x000FFFFFFFFFF000ULL) | (va & 0xFFF);
 }
 
+static uint64_t translate14(Siv& d, uint64_t cr3, uint64_t va) {
+    uint64_t table = cr3;
+    std::vector<uint8_t> page(0x1000);
+    for (int i = 0; i < 3; ++i) {
+        uint32_t idx = (uint32_t)((va >> (39 - i * 9)) & 0x1FF);
+        if (!d.read14(table, page.data(), 0x1000)) return 0;
+        uint64_t e = 0;
+        memcpy(&e, page.data() + idx * 8, 8);
+        if (!(e & 1)) return 0;
+        if (i == 1 && (e & 0x80)) return (e & 0x000FFFFFC0000000ULL) | (va & 0x3FFFFFFFULL);
+        if (i == 2 && (e & 0x80)) return (e & 0x000FFFFFFFE00000ULL) | (va & 0x1FFFFFULL);
+        table = e & 0x000FFFFFFFFFF000ULL;
+    }
+    uint32_t idx = (uint32_t)((va >> 12) & 0x1FF);
+    if (!d.read14(table, page.data(), 0x1000)) return 0;
+    uint64_t e = 0;
+    memcpy(&e, page.data() + idx * 8, 8);
+    if (!(e & 1)) return 0;
+    return (e & 0x000FFFFFFFFFF000ULL) | (va & 0xFFF);
+}
+
+static uint64_t translate5(Siv& d, uint64_t cr3, uint64_t va) {
+    uint64_t table = cr3;
+    std::vector<uint8_t> page(0x1000);
+    for (int i = 0; i < 4; ++i) {
+        uint32_t idx = (uint32_t)((va >> (48 - i * 9)) & 0x1FF);
+        if (!d.read14(table, page.data(), 0x1000)) return 0;
+        uint64_t e = 0;
+        memcpy(&e, page.data() + idx * 8, 8);
+        if (!(e & 1)) return 0;
+        if (i == 2 && (e & 0x80)) return (e & 0x000FFFFFC0000000ULL) | (va & 0x3FFFFFFFULL);
+        if (i == 3 && (e & 0x80)) return (e & 0x000FFFFFFFE00000ULL) | (va & 0x1FFFFFULL);
+        table = e & 0x000FFFFFFFFFF000ULL;
+    }
+    uint32_t idx = (uint32_t)((va >> 12) & 0x1FF);
+    if (!d.read14(table, page.data(), 0x1000)) return 0;
+    uint64_t e = 0;
+    memcpy(&e, page.data() + idx * 8, 8);
+    if (!(e & 1)) return 0;
+    return (e & 0x000FFFFFFFFFF000ULL) | (va & 0xFFF);
+}
+
+static bool kernel_ok(Siv& d, uint64_t kpa) {
+    if (!kpa) return false;
+    std::vector<uint8_t> page(0x1000);
+    return d.read14(kpa & ~0xFFFULL, page.data(), 0x1000) &&
+           page[0] == 'M' && page[1] == 'Z';
+}
+
 static uint64_t translate_dbg(Siv& d, uint64_t cr3, uint64_t va) {
     uint64_t table = cr3;
     for (int i = 0; i < 3; ++i) {
@@ -347,17 +420,17 @@ static uint64_t translate_dbg(Siv& d, uint64_t cr3, uint64_t va) {
 
 static uint64_t cr3_from_page(Siv& d, uint64_t ep_page_pa, uint64_t kernel_base) {
     std::vector<uint8_t> page(0x1000);
-    if (!d.read(ep_page_pa, page.data(), 0x1000)) return 0;
+    if (!d.read14(ep_page_pa, page.data(), 0x1000)) return 0;
     for (uint32_t off = 0; off + 8 <= 0x1000; off += 8) {
         uint64_t cand = 0;
         memcpy(&cand, page.data() + off, 8);
         cand &= 0x000FFFFFFFFFF000ULL;
         if (!cand) continue;
-        uint64_t kp = translate(d, cand, kernel_base);
-        if (!kp) continue;
-        uint16_t mz = 0;
-        if (d.read(kp, &mz, 2) && mz == 0x5A4D) {
-            printf("cr3 candidate +%x = %llx\n", off, (unsigned long long)cand);
+        uint64_t kp4 = translate14(d, cand, kernel_base);
+        uint64_t kp5 = kp4 ? 0 : translate5(d, cand, kernel_base);
+        if (kernel_ok(d, kp4) || kernel_ok(d, kp5)) {
+            printf("cr3 candidate +%x = %llx %s\n", off, (unsigned long long)cand,
+                   kp5 ? "5lvl" : "4lvl");
             return cand;
         }
     }
@@ -430,14 +503,13 @@ int main() {
     if (!ep_pa) { printf("superfetch EPROCESS page failed\n"); return 1; }
     printf("eprocess pa=%llx\n", (unsigned long long)ep_pa);
 
-    {
-        std::vector<uint8_t> epage(0x1000);
-        if (d.read(ep_pa, epage.data(), 0x1000)) {
-            for (size_t i = 0; i + 9 < epage.size(); ++i) {
-                if (!_strnicmp((char*)epage.data() + i, "mock_game", 9)) {
-                    printf("epage name offset=%zx: %.15s\n", i, (char*)epage.data() + i);
-                    break;
-                }
+    std::vector<uint8_t> epage(0x1000);
+    bool have_epage = d.read14(ep_pa, epage.data(), 0x1000);
+    if (have_epage) {
+        for (size_t i = 0; i + 9 < epage.size(); ++i) {
+            if (!_strnicmp((char*)epage.data() + i, "mock_game", 9)) {
+                printf("epage name offset=%zx: %.15s\n", i, (char*)epage.data() + i);
+                break;
             }
         }
     }
@@ -449,28 +521,50 @@ int main() {
         kernel_base = (uint64_t)bases[0];
 
     uint64_t cr3 = 0;
-    if (kernel_base) cr3 = cr3_from_page(d, ep_pa, kernel_base);
-    if (!cr3) {
-        d.read(ep_pa + (ep_va & 0xFFF) + 0x28, &cr3, 8);
+    if (have_epage) {
+        memcpy(&cr3, epage.data() + (ep_va & 0xFFF) + 0x28, 8);
         cr3 &= 0x000FFFFFFFFFF000ULL;
-        printf("cr3 fallback +28 = %llx\n", (unsigned long long)cr3);
     }
+    printf("cr3 +28 = %llx\n", (unsigned long long)cr3);
     if (!cr3) { printf("cr3 read failed\n"); return 1; }
+
+    {
+        std::vector<uint8_t> z(0x1000);
+        bool zok = d.read14(cr3, z.data(), 0x1000);
+        uint64_t q = 0;
+        bool qok = d.read(cr3, &q, 8);
+        printf("cr3 page read14=%d read10=%d first=%llx\n", zok, qok,
+               (unsigned long long)q);
+        if (zok) {
+            uint64_t e0 = 0;
+            memcpy(&e0, z.data() + 0x1F0 * 8, 8);
+            printf("pml4e[1f0]=%llx\n", (unsigned long long)e0);
+        }
+    }
     printf("cr3=%llx\n", (unsigned long long)cr3);
 
+    bool five = false;
     if (kernel_base) {
-        uint64_t kpa = translate_dbg(d, cr3, kernel_base);
-        uint16_t mz = 0;
-        if (kpa) d.read(kpa, &mz, 2);
-        printf("kernel base=%llx kpa=%llx mz=%04x\n",
-               (unsigned long long)kernel_base, (unsigned long long)kpa, mz);
+        uint64_t kp4 = translate14(d, cr3, kernel_base);
+        uint64_t kp5 = translate5(d, cr3, kernel_base);
+        bool ok4 = kernel_ok(d, kp4);
+        bool ok5 = kernel_ok(d, kp5);
+        five = !ok4 && ok5;
+        printf("kernel base=%llx kpa4=%llx kpa5=%llx mz4=%d mz5=%d five=%d\n",
+               (unsigned long long)kernel_base, (unsigned long long)kp4,
+               (unsigned long long)kp5, ok4, ok5, five);
     }
 
-    uint64_t mock_pa = translate_dbg(d, cr3, mock_va);
+    uint64_t mock_pa = five ? translate5(d, cr3, mock_va) : translate14(d, cr3, mock_va);
     if (!mock_pa) { printf("mock va translate failed\n"); return 1; }
 
+    std::vector<uint8_t> mpage(0x1000);
+    if (!d.read14(mock_pa & ~0xFFFULL, mpage.data(), 0x1000)) {
+        printf("mock page read failed\n");
+        return 1;
+    }
     GameState g = {};
-    d.read(mock_pa, &g, sizeof(g));
+    memcpy(&g, mpage.data() + (mock_pa & 0xFFF), sizeof(g));
     printf("state magic=%08x health=%u x=%.1f y=%.1f z=%.1f yaw=%.1f\n",
            g.magic, g.health, g.x, g.y, g.z, g.yaw);
 
@@ -478,7 +572,8 @@ int main() {
 
     d.write32(mock_pa + offsetof(GameState, health), 1337);
     GameState h = {};
-    d.read(mock_pa, &h, sizeof(h));
+    if (d.read14(mock_pa & ~0xFFFULL, mpage.data(), 0x1000))
+        memcpy(&h, mpage.data() + (mock_pa & 0xFFF), sizeof(h));
     printf("after write health=%u\n", h.health);
 
     return h.health == 1337 ? 0 : 1;
