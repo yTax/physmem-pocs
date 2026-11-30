@@ -1,0 +1,2 @@
+﻿size=4096 n=20000 ok=20000 first=00064de9 total=0.021s per-op=1.1us throughput=3711.2 MB/s
+size=4 n=20000 ok=20000 first=00064de9 total=0.013s per-op=0.6us throughput=5.9 MB/s
