@@ -58,15 +58,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File run.ps1
 The script creates the service, runs the PoC, then stops and deletes the
 service. `sc query ALSysIO64` should return `FAILED 1060` afterwards.
 
-## Notes
-
-- The PFN database approach (`NtQuerySystemInformation` class 6) does not hold
-  up on 25H2. Image pages are absent from the map and duplicate VA entries
-  cause wrong translations. It works for private pages with content
-  validation, which is what `mock_cheat.cpp` relies on.
-- Reads of unmapped physical pages return zeros instead of failing.
-- Exact service names only. A wildcard cleanup took out a chunk of Windows.
-
 ## Test rig
 
 `mock_game.exe` allocates a `GameState` struct, writes its address and PID to
@@ -75,3 +66,12 @@ PID, resolves the state page and reads or writes `health`.
 
 `run.ps1` wraps the same flow: create the service, start it, run the PoC, stop
 and delete the service.
+
+## Notes
+
+- The PFN database approach (`NtQuerySystemInformation` class 6) does not hold
+  up on 25H2. Image pages are absent from the map and duplicate VA entries
+  cause wrong translations. It works for private pages with content
+  validation, which is what `mock_cheat.cpp` relies on.
+- Reads of unmapped physical pages return zeros instead of failing.
+- Exact service names only. A wildcard cleanup took out a chunk of Windows.
